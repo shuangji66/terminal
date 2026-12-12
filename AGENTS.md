@@ -291,7 +291,7 @@
   denied`，属预期；沙箱/CI 中只能验证「当前用户」路径与 API 层。
 - **TypeScript 锁 6.x，不要升到 7**：vue-tsc 3.x 的 peer 是 `typescript >=5.0.0`，但 TS7
   移除了 `./lib/tsc`，vue-tsc 依赖它做类型检查，升到 7 会直接跑不起来。当前组合
-  `typescript@6.0.3` + `vue-tsc@3.3.11`，`type-check` 用 `vue-tsc --noEmit -p tsconfig.json`。
+  `typescript@6.0.3` + `vue-tsc@3.4.1`，`type-check` 用 `vue-tsc --noEmit -p tsconfig.json`。
 - **`tsconfig.json` 的 `include` 要含 `src/**/*.vue`**：虽然 vue-tsc 会沿 import 图从
   `src/main.ts` 把 `.vue` 拉进来检查，但显式 include 才能覆盖未被任何模块 import 的
   `.vue`，别退回只写 `src/**/*.ts`。
