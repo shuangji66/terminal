@@ -17,9 +17,11 @@
 
 ## Typography
 
-- **Display Font**：General Sans（Fontshare）— 标题，紧凑字距（-0.03em）
-- **Body Font**：DM Sans（Google Fonts）— 正文与 UI 文本
-- **Code Font**：JetBrains Mono — 命令、路径、键值
+- **Display / Body Font**：系统字体栈（`system-ui, -apple-system, "Segoe UI", "PingFang SC",
+  "Microsoft YaHei", …`）。**不再从 CDN 加载** General Sans / DM Sans——`index.html` 里的
+  Google Fonts / Fontshare 链接已删除，不要加回来。
+- **Code Font**：终端用内置 `Maple Mono CN`（只打包 Regular 400，随产物约 9.4MB）；
+  非终端区域的代码/路径用系统等宽栈（`ui-monospace, SFMono-Regular, Menlo, …`）。
 
 Type scale：Display 72px / Headline 60px / Section 32px / Subhead 24px / **Body 15px** /
 Small 13px / Caption 12px。
