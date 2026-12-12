@@ -432,6 +432,9 @@
   `attach`/`history`/`clear` 全堵死——`connWriteTimeout`(5s) / `kickDetached`(1s) 超时即
   `detach` + 关连接。deadline 是持续的：设过之后任何裸 `conn.Write` 都会立刻失败，新写走
   `writeFramed`。
+  ④ **历史文件滚动截断**：`trimHistoryLocked`（超 1MB+512KB 丢最旧、留末尾约 1MB；回放 30s
+  超时）。别退回「只追加、回放时截断」：慢链路下 `attach` 会超时。`O_APPEND` 文件只能
+  `Truncate(0)` 后重写，见 `backend/sessions_test.go`。
 - **会话控制帧不写入 PTY**：`\x1b]resize;...\x07`、`\x1b]ping\x07` 与 `\x1b]id;` /
   `\x1b]ready\x07` / `\x1b]exit\x07` / `\x1b]detached\x07` / `\x1b]gone\x07` 均为前后端
   约定的 OSC 控制序列。**`\x1b]gone\x07`（会话在后端不存在）必须按控制帧判定，不能匹配

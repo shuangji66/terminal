@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -22,7 +23,26 @@ import (
 
 // 会话历史回放/读取的大小上限：避免把无限增长的临时文件全部塞进单次 WebSocket
 // 或 JSON 响应。仅回放最近 maxHistoryBytes 的内容即可满足“恢复会话历史”。
+//
+// 正常路径下历史文件由 trimHistoryLocked 滚动截断到 historyCapBytes，回放量恒定；
+// 这个常量只是兜底（裁剪失败/超大单行等），不参与日常行为。
 const maxHistoryBytes = 4 * 1024 * 1024 // 4MB
+
+// 历史临时文件的滚动保留上限：pump 追加后若文件超过 historyCapBytes+historyTrimSlack，
+// 就把最旧的输出丢掉，只留末尾约 historyCapBytes（从行边界起）。
+//
+// 为什么必须截断：历史文件此前只追加、从不清理（回放虽然只取末尾，文件本身仍无限增长）。
+// 文件越长，挂载时要回放的数据越多——远程访问 NAS / 移动网络下回放几 MB 会超过写超时，
+// attach 直接失败，表现为「终端消息一多就再也连不上，清屏（截断历史）后又能连上」。
+// 保留 1MB 已远超前端 xterm 的 scrollback（2000 行）能看到的内容。
+const (
+	historyCapBytes  = 1 << 20   // 1MB：截断后保留的末尾字节数
+	historyTrimSlack = 512 << 10 // 超过 cap+slack 才截断，避免每条输出都搬一次数据
+)
+
+// replayWriteTimeout 是历史回放单帧的写超时。回放是有限量的一次性传输（≤ historyCapBytes），
+// 慢链路下几十 KB/s 也应能完成；沿用实时广播的 connWriteTimeout(5s) 会让「历史稍多就连不上」。
+const replayWriteTimeout = 30 * time.Second
 
 // wsChunkSize 是历史回放时单帧的最大字节数。
 const wsChunkSize = 32 * 1024 // 32KB
@@ -206,6 +226,7 @@ func (s *Session) pump() {
 			chunk := buf[:n]
 			s.histMu.Lock()
 			s.hist.Write(chunk)
+			s.trimHistoryLocked()
 			s.connMu.Lock()
 			c := s.conn
 			s.connMu.Unlock()
@@ -236,10 +257,51 @@ func (s *Session) pump() {
 	close(s.exitedCh)
 }
 
+// trimHistoryLocked 把历史文件「滚动截断」：丢掉最旧的输出，只留末尾约 historyCapBytes。
+//
+// 文件以 O_APPEND 打开，所以截断分两步做：Truncate(0) 让文件末尾变成 0，随后的 Write
+// 自然落在开头（O_APPEND 会忽略文件偏移，不需要也**不能**靠 Seek 定位）。
+// 保留段从第一个换行之后开始，避免回放以半个 ANSI 序列 / 半个 UTF-8 字符开头
+// （超大单行输出找不到换行时只能按字节截断）。
+//
+// 调用方必须持有 histMu（pump 在写完 chunk 后调用，见那里的注释）。
+func (s *Session) trimHistoryLocked() {
+	if s.hist == nil {
+		return
+	}
+	st, err := s.hist.Stat()
+	if err != nil || st.Size() <= historyCapBytes+historyTrimSlack {
+		return
+	}
+	buf := make([]byte, historyCapBytes)
+	n, rerr := s.hist.ReadAt(buf, st.Size()-historyCapBytes)
+	if n <= 0 || (rerr != nil && rerr != io.EOF) {
+		return
+	}
+	buf = buf[:n]
+	if i := bytes.IndexByte(buf, '\n'); i >= 0 && i+1 < len(buf) {
+		buf = buf[i+1:]
+	}
+	if err := s.hist.Truncate(0); err != nil {
+		return
+	}
+	// 写入失败时历史已为空（Truncate 成功、Write 失败），只影响回放内容，不影响会话本身；
+	// 但这是磁盘/权限类异常，按项目的日志纪律记一条。
+	if _, werr := s.hist.Write(buf); werr != nil {
+		logger().Printf("[session] trim history write failed: %v", werr)
+	}
+}
+
 // writeFramed 写一帧并带上写超时（见 connWriteTimeout）。失败由调用方决定怎么处理：
 // 已挂载连接走 writeConn（解挂载），挂载中的回放直接把错误返回给 WS handler。
 func writeFramed(c net.Conn, frame []byte) error {
-	_ = c.SetWriteDeadline(time.Now().Add(connWriteTimeout))
+	return writeFramedWithin(c, frame, connWriteTimeout)
+}
+
+// writeFramedWithin 是 writeFramed 的显式超时版本：历史回放用更宽松的 replayWriteTimeout
+// （慢链路上回放有限量的历史是允许花时间的，实时广播则不允许）。
+func writeFramedWithin(c net.Conn, frame []byte, d time.Duration) error {
+	_ = c.SetWriteDeadline(time.Now().Add(d))
 	_, err := c.Write(frame)
 	return err
 }
@@ -278,8 +340,9 @@ func (s *Session) attach(c net.Conn) (net.Conn, error) {
 				for {
 					n, rerr := s.hist.Read(chunk)
 					if n > 0 {
-						// 回放同样带写超时：新端不读数据时不能让 histMu 一直被占着
-						if werr := writeFramed(c, wsFrame(opText, chunk[:n])); werr != nil {
+						// 回放同样带写超时（比实时广播宽松，见 replayWriteTimeout）：
+						// 新端彻底不读数据时不能让 histMu 一直被占着
+						if werr := writeFramedWithin(c, wsFrame(opText, chunk[:n]), replayWriteTimeout); werr != nil {
 							return nil, werr
 						}
 					}
@@ -290,7 +353,7 @@ func (s *Session) attach(c net.Conn) (net.Conn, error) {
 			}
 		}
 	}
-	if err := writeFramed(c, wsFrame(opText, []byte("\x1b]ready\x07"))); err != nil {
+	if err := writeFramedWithin(c, wsFrame(opText, []byte("\x1b]ready\x07")), replayWriteTimeout); err != nil {
 		return nil, err
 	}
 	// 换主与历史回放同处一个 histMu 临界区：新连接既不漏字节，也不与广播交叉。
