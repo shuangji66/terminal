@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -532,10 +533,17 @@ func (m *SessionManager) get(id string) (*Session, bool) {
 }
 
 // list 返回会话摘要列表（供前端启动时恢复标签）。
+// **必须按创建时间升序**：sessions 是 map，直接 range 的迭代顺序在 Go 里是随机化的，
+// 前端 restore 按返回顺序建标签，顺序不稳定会让「重进页面 / 多设备」时标签位置乱跳。
+// 排序后与前端新建时 append 的顺序（创建先后）一致。
 func (m *SessionManager) list() []sessionInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]sessionInfo, 0, len(m.sessions))
+	type entry struct {
+		info sessionInfo
+		at   time.Time // createdAt 的纳秒精度原值：JSON 里只有秒级，排序不能依赖它
+	}
+	entries := make([]entry, 0, len(m.sessions))
 	for id, s := range m.sessions {
 		info := sessionInfo{
 			ID:         id,
@@ -552,7 +560,17 @@ func (m *SessionManager) list() []sessionInfo {
 			}
 		}
 		s.histMu.Unlock()
-		out = append(out, info)
+		entries = append(entries, entry{info: info, at: s.createdAt})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if !entries[i].at.Equal(entries[j].at) {
+			return entries[i].at.Before(entries[j].at)
+		}
+		return entries[i].info.ID < entries[j].info.ID
+	})
+	out := make([]sessionInfo, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.info)
 	}
 	return out
 }

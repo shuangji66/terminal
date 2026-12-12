@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newTestSessionWithHist 建一个只带历史文件的 Session（不启动 PTY）：
@@ -111,4 +112,46 @@ func TestTrimHistoryRepeatedAppendStaysBounded(t *testing.T) {
 	if !bytes.HasSuffix(got, chunk) {
 		t.Fatal("末尾不是最新写入的内容：O_APPEND + Truncate 的组合有问题")
 	}
+}
+
+// list 必须按创建时间升序返回（前端按此顺序恢复标签）：
+// map 的 range 顺序在 Go 里是随机的，不排序会让标签顺序在刷新/多设备时乱跳。
+// 同一秒内创建的会话（JSON 的 createdAt 只有秒级精度）也必须按真实时间稳定排序。
+func TestListSortedByCreatedAt(t *testing.T) {
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	// 同一秒内 + 跨秒混合插入，故意打乱插入顺序
+	specs := []struct {
+		id string
+		at time.Time
+	}{
+		{"c", base.Add(2 * time.Second)},
+		{"a", base},
+		{"d", base.Add(2*time.Second + 500*time.Millisecond)},
+		{"b", base.Add(time.Second)},
+	}
+	mgr := &SessionManager{sessions: map[string]*Session{}}
+	for _, sp := range specs {
+		mgr.sessions[sp.id] = &Session{id: sp.id, createdAt: sp.at, lastActive: sp.at}
+	}
+	// 多跑几轮：map 迭代顺序随机，单次通过不能说明问题
+	want := []string{"a", "b", "c", "d"}
+	for i := 0; i < 20; i++ {
+		got := mgr.list()
+		if len(got) != len(want) {
+			t.Fatalf("会话数量不对：got %d want %d", len(got), len(want))
+		}
+		for j, id := range want {
+			if got[j].ID != id {
+				t.Fatalf("第 %d 轮顺序错误：got %v want %v", i, ids(got), want)
+			}
+		}
+	}
+}
+
+func ids(in []sessionInfo) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		out = append(out, s.ID)
+	}
+	return out
 }

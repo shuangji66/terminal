@@ -30,6 +30,13 @@
   人类可读文本**：曾经前端匹配 `"session not found"`，于是在终端里 `echo session not
   found`（或日志、grep 结果）就会把活会话的标签误删。
 
+- **`/api/sessions` 必须按创建时间排序**：`SessionManager.sessions` 是 map，Go 的
+  `for range` 顺序是**随机化**的，直接遍历返回会让前端 `restore()` 建出的标签顺序每次
+  都不同（表现为「重进前端 / 多设备打开时标签顺序乱跳」）。`list()` 里按 `createdAt`
+  **纳秒精度原值**升序（同一时刻再按 id 兜底），不要按 JSON 里的 `CreatedAt`
+  （RFC3339 秒级）比较——同一秒内建的多个会话会并列。`backend/sessions_test.go` 的
+  `TestListSortedByCreatedAt` 覆盖此点（多轮执行，规避 map 随机顺序的偶然通过）。
+
 - **单挂载点（一个会话只在一台设备上进行）**：`Session.attach()` 先回放历史+发 ready，
   再在 `histMu`/`connMu` 内**原子换主**并返回旧连接；`terminal.go` 的 `kickDetached(s, c)`
   给旧连接发 `\x1b]detached\x07`（先）与 **close 码 4001**（后，双保险，帧被代理吞掉也能
