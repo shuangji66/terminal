@@ -120,8 +120,9 @@ function cancelDeleteQuickCmd() {
   <div class="app-shell flex flex-col bg-bg dark:bg-bg-dark text-ink dark:text-ink-dark overflow-hidden">
     <TabBar @quick-cmds="qcVisible = true" @settings="settingsVisible = true" />
 
-    <!-- 终端面板区：每个标签一个面板，非激活用 visibility 隐藏（保持尺寸与 WS 存活） -->
-    <main class="flex-1 min-h-0 relative">
+    <!-- 终端面板区：每个标签一个面板，非激活用 visibility 隐藏（保持尺寸与 WS 存活）。
+         背景跟随终端配色（米白/深灰），无终端时也保持柔和底色，而不是露出的纯白/纯黑 -->
+    <main class="flex-1 min-h-0 relative bg-[#faf5e9] dark:bg-[#1A1A1A]">
       <TerminalPane
         v-for="tab in store.tabs"
         :key="tab.uid"
