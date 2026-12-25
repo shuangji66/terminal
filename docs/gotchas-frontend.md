@@ -3,9 +3,12 @@
 > 从 `AGENTS.md` 第 5 节拆出（主文件只留标题索引）。改相关代码前先读本文件：
 > 每条都是踩过的坑与实测结论，不要凭直觉改回去。
 
-- **TypeScript 锁 6.x，不要升到 7**：vue-tsc 3.x 的 peer 是 `typescript >=5.0.0`，但 TS7
-  移除了 `./lib/tsc`，vue-tsc 依赖它做类型检查，升到 7 会直接跑不起来。当前组合
-  `typescript@6.0.3` + `vue-tsc@3.4.1`，`type-check` 用 `vue-tsc --noEmit -p tsconfig.json`。
+- **TypeScript 锁 6.x，不要升到 7**：vue-tsc 3.x 的 peer 写的是 `typescript >=5.0.0`，
+  但它在运行时 `require.resolve('typescript/lib/tsc')`；TS7 的 package exports 里已没有
+  这个子路径（只剩 `bin/tsc` 的 ESM 入口，没有 JS API），升到 7 会直接抛
+  `ERR_PACKAGE_PATH_NOT_EXPORTED` 跑不起来（实测）。6.x 稳定版目前只有 6.0.2 / 6.0.3，
+  当前组合 `typescript@6.0.3` + `vue-tsc@3.4.4`，`type-check` 用
+  `vue-tsc --noEmit -p tsconfig.json`。
 
 - **`tsconfig.json` 的 `include` 要含 `src/**/*.vue`**：虽然 vue-tsc 会沿 import 图从
   `src/main.ts` 把 `.vue` 拉进来检查，但显式 include 才能覆盖未被任何模块 import 的
