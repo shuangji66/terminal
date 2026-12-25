@@ -26,7 +26,7 @@ const TABBAR_H = '--tabbar-h'
 // 不能用 --tabbar-h：移动端它还含第二行功能键，拿它居中会让 toast 落到第二行/分隔线上。
 const TABBAR_PRIMARY_H = '--tabbar-primary-h'
 
-// viewport 收缩超过该值即认为键盘弹起：用于「键盘覆盖底部安全区」的判断。
+// 键盘占用的底部高度超过该值即认为键盘弹起：用于「键盘覆盖底部安全区」的判断。
 // 取 80px 以避开 iOS Safari 底部地址栏收合（约 50~60px）等噪声，键盘（含中文候选栏）
 // 通常远高于此。
 const KEYBOARD_MIN_INSET = 80
@@ -76,10 +76,27 @@ export function useViewportHeight(): void {
   // 样式层回退到 100dvh / 100%，行为与改动前一致（顶栏变量已在上方写好）。
   if (!vv) return
 
+  // 「无键盘时的布局视口满高」基线。只有这个基线才能让 Android 的
+  // interactive-widget=resizes-content 情形的键盘判据成立（那时 innerHeight 也一起收缩）。
+  // 基线**只在确认没有键盘时**才更新，否则键盘弹起后的 innerHeight 会把基线拉低，
+  // 之后的判断就再也成立不了。窗口尺寸真正变化（旋转 / 分屏 / 桌面拖窗口）时重置。
+  // 用 innerHeight（布局视口）而不是 screen.height：后者含地址栏/系统栏，各端偏差大。
+  let baselineHeight = window.innerHeight
+  // 窗口宽度变化（旋转/分屏/拖窗口）说明不是键盘 —— 键盘不改变视口宽度。
+  let lastWidth = window.innerWidth
+
   const apply = () => {
     frame = 0
     const zoomed = (vv.scale || 1) > MAX_SCALE
     const layoutHeight = window.innerHeight
+    const width = window.innerWidth
+    const widthChanged = width !== lastWidth
+    if (widthChanged) {
+      lastWidth = width
+      // 宽度变了 = 旋转/分屏/拖窗口，不是键盘（键盘不改宽度）。先重置基线再算判据，
+      // 否则会拿旧方向的基线去比新方向的高度，把旋转误判成键盘弹起。
+      baselineHeight = layoutHeight
+    }
     // 取两者较小值做防御：某些实现会在事件时点给出「比布局视口还大」的瞬时值，
     // 那样壳层会高于视口而产生多余的文档滚动。正常收缩时 vv.height ≤ innerHeight，
     // 该 min 不改变结果。
@@ -89,8 +106,23 @@ export function useViewportHeight(): void {
     root.style.setProperty(VVT, `${Math.round(offset)}px`)
     // 键盘弹起时底部安全区（home indicator）已被键盘覆盖：此时交还给键盘，
     // 避免键条与键盘之间多出一条安全区的空隙。
-    const inset = zoomed ? 0 : Math.max(0, layoutHeight - height)
-    if (inset >= KEYBOARD_MIN_INSET) root.style.setProperty(KB_SAFE_BOTTOM, '0px')
+    // inset = 底部被键盘占掉的高度。两种内核行为不同，必须分别算：
+    //   iOS：布局视口不变（innerHeight 不变）、只有可视视口收缩 → innerHeight − vv.height；
+    //   Android（interactive-widget=resizes-content）：布局视口随键盘一起收缩，
+    //     innerHeight 与 vv.height 同幅变小，innerHeight − height 恒为 0，旧判据失效；
+    //     这时要看「相对无键盘时满高掉了多少」，故用「无键盘基线」比较。
+    const inset = zoomed || widthChanged ? 0 : Math.max(layoutHeight - height, baselineHeight - height)
+    const keyboardUp = inset >= KEYBOARD_MIN_INSET
+    if (!widthChanged && !keyboardUp && layoutHeight >= baselineHeight - 1) {
+      // 无键盘时把基线抬高到当前满高（地址栏收合会让 innerHeight 变大，正是想要的）。
+      // **只升不降**：键盘升起的中间帧（还没到 80 阈值）高度低于基线，若在这里跟随当前值，
+      // 基线会被污染成低值，之后键盘真正弹起反而判不出来。只有宽度变化才重置基线。
+      // 「基线只升不降」的副作用：地址栏收合抬高基线后，地址栏再出现会留下一个等于
+      // 地址栏高度（Android Chrome 约 56px、iOS 约 50~60px）的伪 inset——它小于
+      // KEYBOARD_MIN_INSET（80），不会被判成键盘，这也是该阈值取 80 的原因。
+      baselineHeight = Math.max(baselineHeight, layoutHeight)
+    }
+    if (keyboardUp) root.style.setProperty(KB_SAFE_BOTTOM, '0px')
     else root.style.removeProperty(KB_SAFE_BOTTOM)
   }
 

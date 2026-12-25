@@ -160,3 +160,13 @@
   改动后必须**真机或可视视口可收缩的环境**验证；CDP 的
   `Emulation.setDeviceMetricsOverride/ setVisibleSize` 在部分环境**无法**改变
   `visualViewport`，不能用来判定修复是否生效。
+  **键盘判据不能只靠 `innerHeight − vv.height`**：Android 上本项目显式写了
+  `interactive-widget=resizes-content`，键盘弹起时**布局视口（`innerHeight`）与可视视口
+  一起收缩**，两者之差恒为 ~0，`--kb-safe-bottom` 永远不会置 0 → 键条与键盘之间多出一条
+  安全区的空隙（iOS 不支持该指令、`innerHeight` 不变，所以 iOS 上碰巧正常）。现在
+  `useViewportHeight()` 维护一个「无键盘时的布局视口满高」基线 `baselineHeight`：
+  `inset = max(innerHeight − height, baselineHeight − height)`，iOS 走前项、Android 走后项。
+  基线**只升不降**（键盘升起的中间帧会把基线污染成低值，之后反而判不出来），只有
+  `window.innerWidth` 变化（旋转/分屏/拖窗口——键盘不改宽度）才把基线重置为当前高度。
+  「只升不降」的副作用是地址栏收合抬高基线后、地址栏再出现会留下一个等于地址栏高度的
+  伪 inset；它小于 `KEYBOARD_MIN_INSET`（80），所以阈值不能调小。
