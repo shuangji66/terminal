@@ -96,6 +96,11 @@ export const en: Record<string, string> = {
   user_pick_unpin: 'Unpin',
   user_pick_app_home: 'Home:',
 
+  // Login-user home dir check (before creating a "login user" terminal)
+  home_missing_title: 'Home directory not created yet',
+  home_missing_msg: 'The home directory {dir} for login user "{user}" does not exist yet. Create it? The terminal will open once it is created.',
+  home_create_failed: 'Failed to create home directory: {err}',
+
   // About
   about_title: 'About',
   about_desc: 'A purely local terminal, built with Go and Vue 3.',

@@ -5,7 +5,8 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch, type Compon
 import { t } from '@/i18n'
 import { useSessionsStore } from '@/stores/sessions'
 import { usePaneControlsStore } from '@/stores/paneControls'
-import type { UserSpec } from '@/serverapi'
+import { useToastStore } from '@/stores/toast'
+import { api, type UserSpec } from '@/serverapi'
 import ConfirmDialog from './ConfirmDialog.vue'
 import UserPickDialog from './UserPickDialog.vue'
 
@@ -16,6 +17,7 @@ const emit = defineEmits<{
 
 const store = useSessionsStore()
 const pc = usePaneControlsStore()
+const toast = useToastStore()
 
 // 激活标签终端的操作入口（复制/粘贴/清屏/重连）
 const activeControls = computed(() => pc.get(store.activeUid))
@@ -28,9 +30,60 @@ function onAddTab() {
   userPickVisible.value = true
 }
 
-function onUserPicked(spec: UserSpec) {
+// 登录用户家目录缺失确认：新建「登录用户」终端前，先检测 /home/<用户名>（passwd 里
+// 登记的那条路径；fnOS 安装后不一定已经创建出来）。不存在就弹窗让用户确认，确认后
+// 创建该目录再照常建会话；取消则什么都不建（不出标签）。只处理登录用户（nas），
+// root / 应用用户不走这条。
+const homeDir = ref('')
+const homeConfirmVisible = ref(false)
+
+async function onUserPicked(spec: UserSpec) {
   userPickVisible.value = false
+  if (spec === 'nas') {
+    const r = await checkHomeDir()
+    if (r && r.exists) {
+      store.addTab({ userSpec: spec })
+      return
+    }
+    if (r && !r.exists && r.dir) {
+      // 目录缺失：弹确认窗；确认后才创建并建会话，取消则什么都不建
+      homeDir.value = r.dir
+      homeConfirmVisible.value = true
+      return
+    }
+  }
   store.addTab({ userSpec: spec })
+}
+
+// 查询当前登录用户的家目录状态。接口失败或解析不到（dir 为空）时返回 null，
+// 调用方照常建会话（与改动前行为一致，不让这个检测机制把终端拦住）。
+async function checkHomeDir(): Promise<{ dir: string; exists: boolean } | null> {
+  try {
+    const res = await api.userHome()
+    return { dir: res.dir, exists: res.exists }
+  } catch {
+    return null
+  }
+}
+
+// 确认创建家目录：失败时提示并留在当前状态（不建会话）；成功则照常建标签
+async function confirmCreateHome() {
+  homeConfirmVisible.value = false
+  const dir = homeDir.value
+  if (!dir) return
+  try {
+    await api.createUserHome()
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    toast.show(t('home_create_failed', { err: msg }), 'error')
+    return
+  }
+  store.addTab({ userSpec: 'nas' })
+}
+
+function cancelCreateHome() {
+  homeConfirmVisible.value = false
+  homeDir.value = ''
 }
 
 // store 请求选人（冷启动无会话可恢复 / 后端重启后标签被清空）：自动弹出选人窗，
@@ -447,6 +500,18 @@ function titleOf(uid: string): string {
       @confirm="confirmClose"
       @cancel="cancelClose"
       @update:visible="(v) => { if (!v) closeDialogVisible = false }"
+    />
+
+    <!-- 登录用户家目录缺失确认：确认后创建该目录并照常打开终端，取消则不建会话 -->
+    <ConfirmDialog
+      :visible="homeConfirmVisible"
+      :title="t('home_missing_title')"
+      :message="t('home_missing_msg', { dir: homeDir, user: store.info?.nasUser?.username || t('user_pick_current') })"
+      :confirm-text="t('confirm_ok')"
+      :cancel-text="t('confirm_cancel')"
+      @confirm="confirmCreateHome"
+      @cancel="cancelCreateHome"
+      @update:visible="(v) => { if (!v) cancelCreateHome() }"
     />
 
     <!-- 自定义模式下新建终端：弹窗选择用户 -->

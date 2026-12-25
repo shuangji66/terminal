@@ -60,6 +60,18 @@
   `OfficialAppUsers` 组）；后端以 root 运行时可正常执行，失败时 `apps.go` 会记录日志并
   **回退扫描 `/var/apps`**，功能不至于完全不可用。
 
+- **登录用户的家目录可能不存在（NAS 用户曾因此完全无法开「当前登录用户」终端）**：fnOS
+  安装后**不会自动创建** `/home/<用户>`（通常要用户触发某些操作才会建出来，例如下载任务，
+  而该触发方式已失效）。`/etc/passwd` 里登记的是 `/home/<用户>`（这个路径本身**是对的**），
+  但磁盘上没有它就直赋 `cmd.Dir` 时，子进程 fork 之后 chdir 失败，内核按 **ENOENT** 回报，
+  错误文本会变成 `fork/exec /bin/bash: no such file or directory`——bash 明明存在，字面
+  却指向它，极易误判成 shell 缺失。处理方式：**按 passwd 说的位置把目录建出来**，不要
+  另找 `/vol1/<uid>` 之类替代：前端在新建「登录用户」终端前 `GET /api/home` 检测，不存在
+  就弹窗让用户确认，确认后 `POST /api/home` 创建（`MkdirAll` + `Chown`，幂等；需 root），
+  再照常建会话。不复制 `/etc/skel`、不改目录权限；应用用户不走这条（合法应用用户必有自己的
+  家目录，由应用中心管理）。`POST /api/home` 只建请求用户（`X-Trim-Userid`）自己在 passwd
+  里登记的目录，不接受任意路径——否则就是个 root 提权接口。覆盖测试：`backend/home_test.go`。
+
 - **应用用户的 HOME 必须自己赋予**：系统不会给应用用户设 HOME（`/etc/passwd` 里是
   `/home/<app>`，但该目录并不存在）。`buildSessionEnv` 把 `HOME`/`PWD` 都设为
   `/var/apps/<APP NAME>/home`——它既是 `cmd.Dir`，也是 `~` 的落点。两者必须一致，

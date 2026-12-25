@@ -289,6 +289,10 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleSessions(w, r)
 		case p == "/api/apps" && r.Method == http.MethodGet:
 			m.handleAppUsers(w, r)
+		case p == "/api/home" && r.Method == http.MethodGet:
+			m.handleGetHome(w, r)
+		case p == "/api/home" && r.Method == http.MethodPost:
+			m.handleCreateHome(w, r)
 		case p == "/api/session/history" && r.Method == http.MethodGet:
 			m.handleSessionHistory(w, r)
 		case p == "/api/session" && r.Method == http.MethodDelete:

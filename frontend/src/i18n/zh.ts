@@ -96,6 +96,11 @@ export const zh: Record<string, string> = {
   user_pick_unpin: '取消置顶',
   user_pick_app_home: '家目录：',
 
+  // 登录用户家目录检测（新建「登录用户」终端前调用检测接口）
+  home_missing_title: '家目录尚未创建',
+  home_missing_msg: '登录用户「{user}」的家目录 {dir} 尚未创建。是否创建该目录？创建后将继续打开终端。',
+  home_create_failed: '创建家目录失败：{err}',
+
   // 关于
   about_title: '关于',
   about_desc: '纯粹的本地终端，基于Go 与 Vue 3 构建。',

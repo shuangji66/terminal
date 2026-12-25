@@ -308,6 +308,8 @@ location /app/terminal/ {
 | `GET /api/info` | 运行时信息（socket/baseurl/会话目录/shell/home/版本/**进程实例 `bootId`**/nasUser/trimUid/currentUid） |
 | `GET /api/sessions` | 活动会话列表（id/创建时间/最近活动/历史大小/是否退出/**运行用户显示名 `user`**） |
 | `GET /api/apps` | 可选的应用用户列表（`appcenter-cli list` 的 APP NAME，已过滤 `trim.*` 与不可用项） |
+| `GET /api/home` | 当前登录用户的家目录与是否存在（只读；`dir` 取自 `/etc/passwd`，`exists` 为磁盘上是否真有该目录） |
+| `POST /api/home` | 创建当前登录用户的家目录（用户确认后调用；幂等；只会建请求用户自己在 `passwd` 里的目录，需 root 权限） |
 | `GET /api/session/history?id=` | 会话历史内容（取末尾 ≤4MB） |
 | `POST /api/session/clear?id=` | **清空**会话历史临时文件（前端"清屏"同步调用） |
 | `DELETE /api/session?id=` | 终止会话（唯一终止路径；关闭标签页时调用） |

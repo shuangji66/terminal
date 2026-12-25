@@ -112,6 +112,11 @@ export const api = {
   // 应用用户列表（appcenter-cli list 解析结果，后端已过滤 trim.* 与不可用项）
   appUsers: () =>
     request<{ ok: boolean; apps: AppUserInfo[]; homeTemplate: string }>('/api/apps'),
+  // 当前登录用户的家目录检测（只读，不创建）：dir 空串 = 解析不到，此时前端不做任何事
+  userHome: () => request<{ ok: boolean; dir: string; exists: boolean }>('/api/home'),
+  // 创建当前登录用户的家目录（用户确认后调用，幂等；后端只建请求用户自己在 passwd 里的目录）
+  createUserHome: () =>
+    request<{ ok: boolean; dir: string }>('/api/home', { method: 'POST' }),
   closeSession: (id: string) =>
     request<{ ok: boolean; id: string }>('/api/session?id=' + encodeURIComponent(id), { method: 'DELETE' }),
   clearSessionHistory: (id: string) =>

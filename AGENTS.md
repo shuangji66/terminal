@@ -55,7 +55,8 @@
   session/clear / quickcmds）+ SPA（baseurl 注入 + `serveBytes` 逐类设 `Cache-Control`）
   + WebSocket `/terminal` 分发。`/api/info` 除运行时信息外还下发 **`bootId`**（进程实例
   标识）；`/api/apps` 返回弹窗用的应用用户列表（含 `homeTemplate`，前端据此提示家目录，
-  不硬编码路径）。
+  不硬编码路径）；`GET/POST /api/home` 检测 / 创建**当前登录用户**在 passwd 里登记的
+  家目录（见 `home.go`）。
 - `sessions.go` — 会话管理：每个会话一个 PTY + 历史临时文件（**必须以 `O_RDWR` 打开**，
   否则 attach 回放 / history API 读会 EBADF）；`resolveRunUser` 解析 `user=` 参数与
   `X-Trim-Userid` 头（root / `app:<APP NAME>` 应用用户 / 指定 uid / NAS 用户；
@@ -67,6 +68,11 @@
   pump 协程持续读 PTY → 追加历史文件 + 广播到已挂载连接（**写带超时**，见
   docs/gotchas-backend.md「会话清理与消息上限」）；`close()` 把「Kill 后被信号杀死」视为
   **正常终止**（否则 `DELETE` 会对运行中的会话回 404）。`user=` 里的未知值/非法 `X-Trim-Userid` 一律报错，不再静默回退。
+- `home.go` — 登录用户的家目录：fnOS 安装后不一定建出 `/home/<用户>`，而 `/etc/passwd`
+  里登记的路径本身是对的。`GET /api/home` 只读检测（返回 `dir` 与 `exists`）；`POST /api/home`
+  在用户确认后创建并 `Chown` 给该用户（幂等，需 root；**只建请求用户自己**在 passwd 里的
+  目录，不接受任意路径）。不复制 `/etc/skel`、不改权限，应用用户不走这条（见
+  docs/gotchas-backend.md「登录用户的家目录可能不存在」）。
 - `terminal.go` — WS 握手（自实现帧编解码）→ `id` 为空则新建（先发 `\x1b]id;<id>\x07`）
   或 `attach`（回放 + `\x1b]ready\x07`）；OSC 控制消息：`resize` / `ping` 不进 PTY；
   客户端断开**只解挂载不杀会话**；挂载成功即成为唯一操作端，旧连接由 `kickDetached`
@@ -220,6 +226,9 @@
    docs/gotchas-ui.md「前端不自行进入 bash」）。
    `UserPickDialog` 的关闭（× 按钮 / 点弹窗外侧）**只关弹窗、不建会话**（新建只发生在
    `@pick`）；ROOT 选项红边框红字、点击后二次确认。
+   选中「登录用户」后先 `GET /api/home` 检测家目录，缺失时弹 ConfirmDialog 让用户确认，
+   确认后 `POST /api/home` 创建再建会话；取消则不建会话（见 docs/gotchas-backend.md
+   「登录用户的家目录可能不存在」）。
 4. **关标签 = 终止「运行中」会话的唯一路径**：调用 `DELETE /api/session?id=`；浏览器断开
    只是“解挂载”，会话继续运行并写历史文件（**已退出**的会话由后端自动回收，见
    docs/gotchas-backend.md）。
@@ -303,6 +312,7 @@
 - **`appcenter-cli` 需要权限**
 - **应用用户的 HOME 必须自己赋予**
 - **HOME/PWD 必须唯一且不可被继承值覆盖**
+- **登录用户的家目录可能不存在**（按 passwd 说的位置建出来，不另找替代目录）
 - **部分应用没有同名系统用户**
 - **外部部署行为**
 
