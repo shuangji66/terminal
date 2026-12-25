@@ -60,7 +60,10 @@
   否则 attach 回放 / history API 读会 EBADF）；`resolveRunUser` 解析 `user=` 参数与
   `X-Trim-Userid` 头（root / `app:<APP NAME>` 应用用户 / 指定 uid / NAS 用户；
   应用名非法或解析失败会**返回错误**，不再静默回退），非当前 uid 用 `syscall.Credential`
-  切换用户；`attach` 在 `histMu` 内“回放历史 + 接管实时流”，保证字节不重不漏，并返回
+  切换用户；**家目录由 `home.go` 的候选链 + 身份探测选定，不直采 `/etc/passwd`**
+  （fnOS 给 NAS 用户写的 `/home/<用户>` 在磁盘上并不存在，直采会让 `cmd.Dir` 无效、
+  `pty.Start` 报一个指向 `/bin/bash` 的假 ENOENT；见 docs/gotchas-backend.md）；
+  `attach` 在 `histMu` 内“回放历史 + 接管实时流”，保证字节不重不漏，并返回
   **被顶掉的旧连接**（单挂载点，见 docs/gotchas-backend.md）；
   `writeInput`/`resize` 只接受当前操作端的请求
   （`isOwner`，非操作端返回 `errNotOwner`）；

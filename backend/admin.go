@@ -92,6 +92,11 @@ func (m *AdminMux) handleInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // nasUserInfo 解析网关通过 X-Trim-Userid 传递的当前 NAS 用户信息。
+//
+// home 取该用户**真实可用**的家目录（候选链里第一个存在的，见 home.go）：passwd 里的
+// /home/<用户> 在 fnOS 上通常并不存在，直接下发它会让界面显示一个进不去的路径。
+// 这里只做 stat，不 fork（/api/info 是高频只读接口）；最终能不能进由建会话时的
+// 身份探测决定。
 func nasUserInfo(renv *RuntimeEnv, trimUID string) map[string]interface{} {
 	ru, err := resolveRunUser(renv, "nas", trimUID)
 	if err != nil {

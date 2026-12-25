@@ -60,9 +60,39 @@
   `OfficialAppUsers` 组）；后端以 root 运行时可正常执行，失败时 `apps.go` 会记录日志并
   **回退扫描 `/var/apps`**，功能不至于完全不可用。
 
+- **家目录不能直采 `/etc/passwd`（NAS 用户曾因此完全无法开终端）**：fnOS 给 NAS 用户写
+  的家目录是 `/home/<用户>`，而磁盘上**并不存在**这个目录（实测 `soulcaoyue` uid 1000、
+  `ClaudeCode` uid 994 均为 MISSING），真实落点是 `/vol1/<uid>`、`/vol2/<uid>`（属主即该
+  uid，mode 700）。旧实现把 passwd 的 `HomeDir` 直接赋给 `cmd.Dir`，子进程在 chdir 那一步
+  失败，内核按 **ENOENT 回报**，错误于是显示成
+  `create session failed: fork/exec /bin/bash: no such file or directory`——**bash 明明存在**，
+  字面却指向它，极易误判成 shell 缺失。规避方式（`backend/home.go`）：
+
+  ① **候选链**而非单点：`TERMINAL_USER_HOME_TEMPLATE`（`%d`=uid / `%s`=用户名，可选）→
+  passwd `HomeDir` →（仅当目标就是进程自己）继承的 `$HOME` → `/home/<用户名>` →
+  `/vol1|/vol2/<uid>` → `/vol1|/vol2/<用户名>`，`cleanCandidates` 去重保序。
+  **继承的 `$HOME` 只对进程自身 uid 生效**——它是后端的运行环境，不是别人的家目录。
+  ② **身份探测**决定 `cmd.Dir`：`pickSessionHome` 先用 `os.Stat` 滤掉不存在的候选（不 fork），
+  再对剩下的以**目标用户身份**真跑一次 chdir（`/bin/bash -c 'exit 0'` 带同一个
+  `SysProcAttr`）。因为 fork 后的顺序是 `setgroups → setgid → setuid → chdir`
+  （`syscall/exec_linux.go`），内核会把目标用户的权限与卷上 ACL 一起算进去；
+  只按后端自身权限 `os.Stat` 会漏掉「目录存在但该用户进不去」（`/root` 就是例子）。
+  ③ **全部候选落空时退回 `/` 并记一条日志，不让会话创建失败**：终端是 NAS 的带外入口，
+  不该因为「passwd 与磁盘对不上」整体不可用。`sessionStartError` 把
+  「用户 / 工作目录 / shell」一并摊进错误文本，避免再次被那个假 ENOENT 带偏。
+  覆盖测试：`backend/home_test.go`（含 `TestPickSessionHomeSkipsUnenterableDir`，验证
+  「存在但 000 权限的目录不得被选中」——这是身份探测与单纯 stat 的分界）。
+
+- **凭据切换要连补充组一起带**：`sessionSysProcAttr` 统一构造 `SysProcAttr`，非当前 uid 时
+  填 `Credential.Groups = u.GroupIds()`。`Groups` 留空会**清空子进程的补充组**，目标用户
+  丢掉 `/etc/group` 里的附加组，表现为「属主对、组权限却用不上」的莫名 EACCES。
+  探测与正式会话必须用同一份配置，否则探测通过不代表会话起得来。
+
 - **应用用户的 HOME 必须自己赋予**：系统不会给应用用户设 HOME（`/etc/passwd` 里是
-  `/home/<app>`，但该目录并不存在）。`buildSessionEnv` 把 `HOME`/`PWD` 都设为
-  `/var/apps/<APP NAME>/home`——它既是 `cmd.Dir`，也是 `~` 的落点。两者必须一致，
+  `/home/<app>`，但该目录同样并不存在）。`resolveAppRunUser` 的候选链是
+  「`TERMINAL_APP_HOME_TEMPLATE` 展开结果（默认 `/var/apps/<APP NAME>/home`，软链到
+  `/vol<N>/@apphome/<APP>`）→ passwd `HomeDir`」，模板优先。`buildSessionEnv` 把
+  `HOME`/`PWD` 都设为选中目录——它既是 `cmd.Dir`，也是 `~` 的落点。两者必须一致，
   否则 bash 提示符不会显示 `~`。
 
 - **HOME/PWD 必须唯一且不可被继承值覆盖**：环境变量重复时**后者生效**。后端由

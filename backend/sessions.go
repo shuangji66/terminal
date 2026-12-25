@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/creack/pty"
@@ -99,10 +98,14 @@ var errNotOwner = errors.New("not session owner")
 
 // runUser 描述一次会话要切换到的目标用户（uid/gid/home/name）。
 type runUser struct {
-	uid      int
-	gid      int
-	home     string
-	username string
+	uid  int
+	gid  int
+	home string
+	// homeCandidates 是按优先级排好的候选家目录（见 home.go 的 userHomeCandidates）。
+	// home 只是「首个存在的候选」，供 /api/info 之类的只读展示用；真正的 cmd.Dir 由
+	// create() 调 pickSessionHome 以目标用户身份探测后选定（存在但进不去同样不可用）。
+	homeCandidates []string
+	username       string
 }
 
 // resolveRunUser 决定新会话以哪个用户运行：
@@ -118,10 +121,14 @@ type runUser struct {
 // （部署时即 root），调用方却以为一切正常。前端只会发 nas/root/app:<NAME>，
 // 所以这里收紧不会影响既有交互。
 //
-// 通过 /etc/passwd（os/user.LookupId）解析用户名与家目录；无条目时回退。
+// 用户名与 passwd 家目录经 os/user.LookupId 解析；但**passwd 的家目录只当候选之一**，
+// 不当结论。fnOS 给 NAS 用户写的 /home/<用户> 在磁盘上并不存在（实测），真实落点是
+// /vol1|/vol2/<uid>，直接采信 passwd 会让 cmd.Dir 无效、pty.Start 报一个指向 /bin/bash 的
+// 假 ENOENT（见 home.go 文件头）。故这里只产出候选链，实际目录由 create() 以目标用户身份
+// 探测后选定。
 func resolveRunUser(renv *RuntimeEnv, userSpec, trimUID string) (*runUser, error) {
 	if userSpec == "root" {
-		return &runUser{uid: 0, gid: 0, home: "/root", username: "root"}, nil
+		return &runUser{uid: 0, gid: 0, home: "/root", homeCandidates: []string{"/root"}, username: "root"}, nil
 	}
 	if name, ok := strings.CutPrefix(userSpec, appUserSpecPrefix); ok {
 		return resolveAppRunUser(renv, name)
@@ -146,23 +153,23 @@ func resolveRunUser(renv *RuntimeEnv, userSpec, trimUID string) (*runUser, error
 		uid = n
 	}
 	gid := os.Getgid()
-	home := os.Getenv("HOME")
+	passwdHome := ""
 	name := ""
 	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
 		if g, gerr := strconv.Atoi(u.Gid); gerr == nil {
 			gid = g
 		}
-		if u.HomeDir != "" {
-			home = u.HomeDir
-		}
+		passwdHome = u.HomeDir
 		name = u.Username
 	}
+	cands := userHomeCandidates(renv, uid, name, passwdHome)
+	home := firstExistingHome(cands)
 	if home == "" {
-		// 既查不到 /etc/passwd 条目、也没有可继承的 HOME：用根目录（必然存在）而不是
-		// 拼一个不存在的 /home/<uid>，否则 PTY 会因 cmd.Dir 无效而直接启动失败。
+		// 一个存在的候选都没有：先记 "/" 让展示层有个确定值，真正的兜底在
+		// pickSessionHome（它会以目标用户身份试进 "/" 并给出可读的提示）。
 		home = "/"
 	}
-	return &runUser{uid: uid, gid: gid, home: home, username: name}, nil
+	return &runUser{uid: uid, gid: gid, home: home, homeCandidates: cands, username: name}, nil
 }
 
 // buildSessionEnv 构建 shell 会话环境：目标用户的 HOME/PATH，强制 UTF-8 语义。
@@ -476,20 +483,24 @@ func (m *SessionManager) create(runAs *runUser, spec string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(m.renv.Shell)
-	cmd.Dir = runAs.home
-	cmd.Env = buildSessionEnv(m.renv, m.renv.Shell, runAs)
-	// 非当前用户时切换凭据（后端以 root 运行时方可 setuid；相同 uid 无需切换）
-	if runAs.uid != os.Getuid() {
-		cmd.SysProcAttr = &syscall.SysProcAttr{
-			Credential: &syscall.Credential{Uid: uint32(runAs.uid), Gid: uint32(runAs.gid)},
-		}
+	// 工作目录必须以**目标用户身份**探测后选定，不能直接采信 passwd：
+	// 候选全落空时退回 "/" 并记一条可读日志，会话照常可用的优先级高于「目录不理想」。
+	home, homeErr := pickSessionHome(m.renv, runAs)
+	if homeErr != nil {
+		logger().Printf("[terminal] %v", homeErr)
 	}
+	runAs.home = home
+	cmd := exec.Command(m.renv.Shell)
+	cmd.Dir = home
+	cmd.Env = buildSessionEnv(m.renv, m.renv.Shell, runAs)
+	// 非当前用户时切换凭据（后端以 root 运行时方可 setuid；相同 uid 无需切换）。
+	// 补充组一并带上，与探测保持一致（见 home.go 的 sessionSysProcAttr）。
+	cmd.SysProcAttr = sessionSysProcAttr(runAs)
 	f, err := pty.Start(cmd)
 	if err != nil {
 		hist.Close()
 		os.Remove(fname)
-		return nil, err
+		return nil, sessionStartError(runAs, home, m.renv.Shell, err)
 	}
 	s := &Session{
 		id:         id,

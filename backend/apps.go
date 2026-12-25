@@ -79,16 +79,15 @@ func resolveAppRunUser(renv *RuntimeEnv, name string) (*runUser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app %q has invalid gid %q", name, u.Gid)
 	}
-	home := appHomeDir(renv, name)
-	if !isDir(home) {
-		// 家目录是符号链接（/var/apps/<app>/home → /vol1/@apphome/<app>）时同样算存在；
-		// 模板目录缺失时才回退到 passwd 里的 HomeDir（通常 /home/<name>，多半不存在）。
-		if u.HomeDir == "" || !isDir(u.HomeDir) {
-			return nil, fmt.Errorf("app %q home dir %s not found", name, home)
-		}
-		home = u.HomeDir
+	// 候选链：模板目录优先（它就是应用家目录的权威定义），passwd 的 HomeDir 只作兜底。
+	// passwd 里应用用户的家目录同样常常不存在（/home/<app>），故不能只信它；
+	// 真正的选择由 create() 以该应用用户身份探测（见 home.go）。
+	cands := cleanCandidates([]string{appHomeDir(renv, name), u.HomeDir})
+	home := firstExistingHome(cands)
+	if home == "" {
+		return nil, fmt.Errorf("app %q home dir %s not found", name, appHomeDir(renv, name))
 	}
-	return &runUser{uid: uid, gid: gid, home: home, username: u.Username}, nil
+	return &runUser{uid: uid, gid: gid, home: home, homeCandidates: cands, username: u.Username}, nil
 }
 
 // appHomeDir 按模板展开应用家目录（默认 /var/apps/<APP NAME>/home）。

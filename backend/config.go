@@ -17,6 +17,7 @@ type RuntimeEnv struct {
 	MasterKeyFile string // TERMINAL_MASTER_KEY_FILE 主密钥文件路径
 	SessionDir    string // TERMINAL_SESSION_DIR    终端会话临时目录（应用停止时整目录清除）
 	AppHomeTpl    string // TERMINAL_APP_HOME_TEMPLATE 应用用户 HOME 模板（%s=APP NAME）
+	UserHomeTpl   string // TERMINAL_USER_HOME_TEMPLATE NAS 用户 HOME 模板（%d=uid；空=只用内置候选链）
 	AppCenterCLI  string // TERMINAL_APPCENTER_CLI  列出已安装应用的命令
 	Shell         string // TERMINAL_SHELL           终端使用的 shell
 	Home          string // 运行用户（root）的 HOME
@@ -64,6 +65,7 @@ func loadRuntimeEnv() RuntimeEnv {
 		MasterKeyFile: envOr("TERMINAL_MASTER_KEY_FILE", filepath.Join(keyDir(quickCmdsFile), masterKeyFileName)),
 		SessionDir:    envOr("TERMINAL_SESSION_DIR", filepath.Join(base, "sessions")),
 		AppHomeTpl:    envOr("TERMINAL_APP_HOME_TEMPLATE", "/var/apps/%s/home"),
+		UserHomeTpl:   os.Getenv("TERMINAL_USER_HOME_TEMPLATE"),
 		AppCenterCLI:  envOr("TERMINAL_APPCENTER_CLI", "appcenter-cli"),
 		Shell:         envOr("TERMINAL_SHELL", "/bin/bash"),
 		Home:          home,
